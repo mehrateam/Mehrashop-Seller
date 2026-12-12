@@ -9,6 +9,7 @@ export type CategoryNode = {
   name: string
   level: number
   stock_active: boolean
+  allow_direct_product?: boolean
   commission: string
   is_placeholder: boolean
   children: CategoryNode[]
@@ -80,28 +81,52 @@ export function categoryOptions(tree: CategoryNode[], levels: number[], index: n
   return findCategory(tree, levels[index - 1] || 0)?.children ?? []
 }
 
+export function categoryColumns(tree: CategoryNode[], levels: number[]) {
+  const cols: CategoryNode[][] = [tree]
+  let nodes = tree
+  for (const id of levels) {
+    const hit = nodes.find((node) => node.id === id)
+    if (!hit?.children?.length) break
+    nodes = hit.children
+    cols.push(nodes)
+  }
+  return cols
+}
+
+export function canSelectCategory(node: CategoryNode) {
+  if (node.is_placeholder) return true
+  return !!node.allow_direct_product
+}
+
 export function placeholderIds(tree: CategoryNode[]) {
   const ids: number[] = []
   let nodes = tree
-  for (let level = 0; level < 4; level += 1) {
+  while (nodes.length) {
     const node = nodes.find((item) => item.is_placeholder)
     if (!node) return []
     ids.push(node.id)
+    if (!node.children.length) break
     nodes = node.children
   }
   return ids
 }
 
 export function categoryLeaves(tree: CategoryNode[]) {
-  const rows: CategoryNode[] = []
-  const walk = (nodes: CategoryNode[]) => {
+  const rows: Array<{ node: CategoryNode; path: string }> = []
+  const walk = (nodes: CategoryNode[], parents: string[]) => {
     nodes.forEach((node) => {
-      if (node.level === 4 && !node.is_placeholder && node.children.length === 0) rows.push(node)
-      else walk(node.children)
+      const path = [...parents, node.name]
+      if (canSelectCategory(node) && !node.is_placeholder) rows.push({ node, path: path.join(" / ") })
+      if (node.children.length) walk(node.children, path)
     })
   }
-  walk(tree)
+  walk(tree, [])
   return rows
+}
+
+export function selectedCategory(tree: CategoryNode[], levels: number[]) {
+  const node = findCategory(tree, levels[levels.length - 1] || 0)
+  return node && canSelectCategory(node) ? node : null
 }
 
 export function isOpenDraft(step: { is_completely_added: boolean }) {

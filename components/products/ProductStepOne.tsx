@@ -20,9 +20,10 @@ import { fetchDraftLimit } from "@/lib/products"
 import { cn } from "@/lib/utils"
 import {
   canEditDetails,
+  canSelectCategory,
+  categoryColumns,
   categoryLeaves,
   isOpenDraft,
-  categoryOptions,
   categoryPath,
   commissionText,
   fetchCategories,
@@ -30,10 +31,9 @@ import {
   findCategory,
   placeholderIds,
   saveStepOne,
+  selectedCategory,
   type CategoryNode,
 } from "@/lib/product-step"
-
-const LEVELS = ["دسته اصلی", "زیرگروه", "دسته سوم", "دسته نهایی"]
 
 export function ProductStepOne({ productId }: { productId: number }) {
   const router = useRouter()
@@ -48,8 +48,9 @@ export function ProductStepOne({ productId }: { productId: number }) {
   const [enName, setEnName] = useState("")
   const [metaTitle, setMetaTitle] = useState("")
   const [metaDescription, setMetaDescription] = useState("")
-  const [levels, setLevels] = useState([0, 0, 0, 0])
+  const [levels, setLevels] = useState<number[]>([])
   const [subs, setSubs] = useState<number[]>([])
+  const [subQuery, setSubQuery] = useState("")
   const [productType, setProductType] = useState<"new" | "stock">("new")
   const [original, setOriginal] = useState(false)
   const [fieldsLocked, setFieldsLocked] = useState(false)
@@ -57,9 +58,16 @@ export function ProductStepOne({ productId }: { productId: number }) {
   const [needsReview, setNeedsReview] = useState(false)
   const editing = productId > 0
   const categoryLocked = editing && !openDraft
-  const leaf = findCategory(tree, levels[3])
+  const columns = categoryColumns(tree, levels)
+  const leaf = selectedCategory(tree, levels)
   const stockAllowed = Boolean(leaf && (leaf.is_placeholder || leaf.stock_active))
-  const path = categoryPath(tree, levels[3])
+  const path = leaf ? categoryPath(tree, leaf.id) : categoryPath(tree, levels[levels.length - 1] || 0)
+  const leafChoices = categoryLeaves(tree)
+  const subChoices = leafChoices.filter((row) => {
+    if (row.node.id === leaf?.id || subs.includes(row.node.id)) return false
+    const term = subQuery.trim().toLocaleLowerCase()
+    return !term || row.path.toLocaleLowerCase().includes(term)
+  })
   const control =
     "h-12 w-full rounded-2xl border border-input bg-muted/40 px-4 text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:bg-background focus:ring-4 focus:ring-primary/10 disabled:cursor-default disabled:border-transparent disabled:bg-muted disabled:text-foreground disabled:opacity-100"
 
@@ -91,7 +99,7 @@ export function ProductStepOne({ productId }: { productId: number }) {
           setEnName(step.en_name || "")
           setMetaTitle(step.meta_title || "")
           setMetaDescription(step.meta_description || "")
-          setLevels([ids[0] || 0, ids[1] || 0, ids[2] || 0, ids[3] || 0])
+          setLevels(ids)
           setSubs(step.sub_category || [])
           setProductType(step.product_type === "stock" ? "stock" : "new")
           setOriginal(Boolean(step.is_original))
@@ -145,8 +153,12 @@ export function ProductStepOne({ productId }: { productId: number }) {
               if (editing) router.push(`/products/new?step=2&product=${productId}`)
               return
             }
-            if (!faName.trim() || !enName.trim() || !metaTitle.trim() || !metaDescription.trim() || !levels[3]) {
+            if (!faName.trim() || !enName.trim() || !metaTitle.trim() || !metaDescription.trim()) {
               setError("لطفا همه فیلدهای الزامی را تکمیل کنید")
+              return
+            }
+            if (!leaf) {
+              setError(levels.length ? "این دسته برای ثبت محصول فعال نیست" : "دسته قابل ثبت محصول را انتخاب کنید")
               return
             }
             setSaving(true)
@@ -156,7 +168,7 @@ export function ProductStepOne({ productId }: { productId: number }) {
               en_name: enName.trim(),
               meta_title: metaTitle.trim(),
               meta_description: metaDescription.trim(),
-              main_category: levels[3],
+              main_category: leaf.id,
               sub_category: subs,
               product_type: type,
               is_original: original,
@@ -237,7 +249,7 @@ export function ProductStepOne({ productId }: { productId: number }) {
               <span className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-xs font-bold text-primary">۴</span>
               <div>
                 <h2 className="font-semibold">گروه کالا <span className="text-[#DD794F]">*</span></h2>
-                <p className="text-xs text-muted-foreground">از دسته اصلی تا دسته نهایی</p>
+                <p className="text-xs text-muted-foreground">فقط دسته‌های مجاز برای ثبت انتخاب نهایی می‌شوند</p>
               </div>
             </div>
             {path.length ? (
@@ -252,10 +264,10 @@ export function ProductStepOne({ productId }: { productId: number }) {
                 ))}
               </div>
             ) : null}
-            <div className="relative flex flex-col gap-3 lg:grid lg:grid-cols-4">
+            <div className="relative flex flex-col gap-3 lg:grid lg:grid-cols-2 xl:grid-cols-3">
               <span className="absolute top-5 bottom-5 start-5 w-px bg-border lg:hidden" />
-              {LEVELS.map((label, index) => (
-                <label key={label} className="relative flex items-start gap-3 lg:flex-col lg:gap-1.5">
+              {columns.map((nodes, index) => (
+                <label key={index} className="relative flex items-start gap-3 lg:flex-col lg:gap-1.5">
                   <span
                     className={cn(
                       "relative z-10 flex size-10 shrink-0 items-center justify-center rounded-full border text-xs font-bold lg:hidden",
@@ -265,31 +277,32 @@ export function ProductStepOne({ productId }: { productId: number }) {
                     {(index + 1).toLocaleString("fa-IR")}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-                  <span className="text-xs font-medium text-muted-foreground">{label}</span>
+                  <span className="text-xs font-medium text-muted-foreground">سطح {(index + 1).toLocaleString("fa-IR")}</span>
                   <span className="relative">
                     <select
-                      aria-label={label}
+                      aria-label={`سطح ${index + 1}`}
                       className={cn(control, "appearance-none pe-9")}
                       disabled={categoryLocked || (index > 0 && !levels[index - 1])}
                       value={levels[index] || ""}
                       onChange={(event) => {
                         const id = Number(event.target.value)
-                        const picked = categoryOptions(tree, levels, index).find((node) => node.id === id)
+                        const picked = nodes.find((node) => node.id === id)
                         if (picked?.is_placeholder) {
                           const chain = placeholderIds(tree)
-                          if (chain.length === 4) setLevels(chain.map((item, cursor) => (cursor < index ? levels[cursor] || item : item)))
+                          if (chain.length) setLevels(chain)
                           return
                         }
-                        const next = [0, 0, 0, 0]
-                        for (let cursor = 0; cursor < index; cursor += 1) next[cursor] = levels[cursor]
-                        next[index] = id
-                        setLevels(next)
+                        setLevels([...levels.slice(0, index), id].filter(Boolean))
                       }}
                     >
                       <option value="">انتخاب کنید</option>
-                      {categoryOptions(tree, levels, index).map((node) => (
-                        <option key={node.id} value={node.id}>
-                          {node.name}
+                      {nodes.map((node) => (
+                        <option
+                          key={node.id}
+                          value={node.id}
+                          disabled={!canSelectCategory(node) && !node.children.length}
+                        >
+                          {node.name}{canSelectCategory(node) ? "" : " (فقط مسیر)"}
                         </option>
                       ))}
                     </select>
@@ -302,10 +315,10 @@ export function ProductStepOne({ productId }: { productId: number }) {
             {leaf && !leaf.is_placeholder ? (
               <p className="rounded-xl bg-primary/10 px-3 py-2.5 text-sm text-primary">
                 کمیسیون این دسته <span className="font-bold">{commissionText(leaf.commission)}٪</span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">بر اساس دسته نهایی حساب می‌شود.</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">بر اساس دسته اصلی حساب می‌شود.</span>
               </p>
-            ) : levels.some(Boolean) && !levels[3] ? (
-              <p className="text-xs text-muted-foreground">کمیسیون بعد از انتخاب دسته نهایی مشخص می‌شود.</p>
+            ) : levels.length ? (
+              <p className="text-xs text-muted-foreground">این دسته برای ثبت محصول فعال نیست یا هنوز دسته قابل ثبت انتخاب نشده است.</p>
             ) : null}
           </section>
 
@@ -314,6 +327,13 @@ export function ProductStepOne({ productId }: { productId: number }) {
               <h2 className="font-semibold">گروه‌های فرعی</h2>
               <p className="mt-1 text-xs text-muted-foreground">اگر کالا در دسته‌های دیگری هم دیده می‌شود</p>
             </div>
+            <input
+              className={control}
+              value={subQuery}
+              disabled={fieldsLocked}
+              placeholder="جستجوی دسته فرعی"
+              onChange={(event) => setSubQuery(event.target.value)}
+            />
             <div className="relative">
               <select
                 aria-label="گروه‌های فرعی"
@@ -322,13 +342,13 @@ export function ProductStepOne({ productId }: { productId: number }) {
                 value=""
                 onChange={(event) => {
                   const id = Number(event.target.value)
-                  if (id && !subs.includes(id)) setSubs([...subs, id])
+                  if (id && !subs.includes(id) && id !== leaf?.id) setSubs([...subs, id])
                 }}
               >
                 <option value="">افزودن گروه فرعی</option>
-                {categoryLeaves(tree).map((node) => (
-                  <option key={node.id} value={node.id}>
-                    {node.name}
+                {subChoices.map((row) => (
+                  <option key={row.node.id} value={row.node.id}>
+                    {row.path}
                   </option>
                 ))}
               </select>
@@ -344,7 +364,7 @@ export function ProductStepOne({ productId }: { productId: number }) {
                     className="inline-flex items-center gap-1 rounded-full border bg-background px-3 py-1 text-xs font-medium disabled:opacity-100"
                     onClick={() => setSubs(subs.filter((item) => item !== id))}
                   >
-                    {findCategory(tree, id)?.name || id}
+                    {leafChoices.find((row) => row.node.id === id)?.path || findCategory(tree, id)?.name || id}
                     {fieldsLocked ? null : <span className="text-muted-foreground">×</span>}
                   </button>
                 ))}
@@ -393,8 +413,8 @@ export function ProductStepOne({ productId }: { productId: number }) {
                 )
               })}
             </div>
-            {!fieldsLocked && !levels[3] ? <p className="mt-3 text-xs text-[#DD794F]">برای استوک، اول دسته نهایی را انتخاب کنید.</p> : null}
-            {!fieldsLocked && Boolean(levels[3]) && !stockAllowed ? (
+            {!fieldsLocked && !leaf ? <p className="mt-3 text-xs text-[#DD794F]">برای استوک، اول دسته قابل ثبت را انتخاب کنید.</p> : null}
+            {!fieldsLocked && Boolean(leaf) && !stockAllowed ? (
               <p className="mt-3 text-xs text-[#DD794F]">فروش استوک برای این دسته فعال نیست.</p>
             ) : null}
             <button
