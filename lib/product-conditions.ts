@@ -9,10 +9,18 @@ export type Place = { id: number; name: string }
 
 export type Province = Place & { city: Place[] }
 
-export type DeliveryMethod = { id: number; name: string; icon: string }
+export type DeliveryMethod = {
+  id: number
+  name: string
+  icon: string
+  in_town: boolean
+  out_of_town: boolean
+  is_postage: boolean
+}
 
 export type StepFive = {
   shipping_all_over_iran: boolean
+  only_in_town: boolean
   shipping_provinces: number[]
   shipping_cities: number[]
   returnable: boolean
@@ -29,6 +37,7 @@ export type StepFive = {
 
 export type StepFiveInput = {
   shipping_all_over_iran: boolean
+  only_in_town: boolean
   shipping_provinces: number[]
   shipping_cities: number[]
   returnable: boolean
@@ -36,6 +45,12 @@ export type StepFiveInput = {
   returnable_items: number[]
   returnable_causes: number[]
   shipping_delivery: number[]
+}
+
+export function postageMethodIds(methods: DeliveryMethod[]) {
+  const postage = methods.filter((item) => item.is_postage)
+  const fallback = methods.filter((item) => item.in_town && !item.out_of_town)
+  return (postage.length ? postage : fallback).map((item) => item.id)
 }
 
 function failText(message: unknown) {
@@ -60,8 +75,12 @@ function normalize(raw: Record<string, unknown>): StepFive {
   const provinces = (Array.isArray(raw.all_provinces) ? raw.all_provinces : []) as Province[]
   const shippingProvinces = ids(raw.shipping_provinces)
   const shippingCities = ids(raw.shipping_cities)
+  const onlyInTown = Boolean(raw.only_in_town)
   return {
-    shipping_all_over_iran: Boolean(raw.shipping_all_over_iran) || (shippingProvinces.length === 0 && shippingCities.length === 0),
+    shipping_all_over_iran: onlyInTown
+      ? false
+      : Boolean(raw.shipping_all_over_iran) || (shippingProvinces.length === 0 && shippingCities.length === 0),
+    only_in_town: onlyInTown,
     shipping_provinces: shippingProvinces,
     shipping_cities: shippingCities,
     returnable: Boolean(raw.returnable),
@@ -72,10 +91,20 @@ function normalize(raw: Record<string, unknown>): StepFive {
     provinces: provinces.map((item) => ({ id: item.id, name: item.name, city: item.city || [] })),
     items: ((raw.all_returnable_items as { id: number; item_name: string }[]) || []).map((item) => ({ id: item.id, name: item.item_name })),
     causes: ((raw.all_returnable_causes as { id: number; cause_name: string }[]) || []).map((item) => ({ id: item.id, name: item.cause_name })),
-    methods: ((raw.shipping_delivery_info as { id: number; name: string; delivery_icon?: string }[]) || []).map((item) => ({
+    methods: ((raw.shipping_delivery_info as {
+      id: number
+      name: string
+      delivery_icon?: string
+      in_town?: boolean
+      out_of_town?: boolean
+      is_postage?: boolean
+    }[]) || []).map((item) => ({
       id: item.id,
       name: item.name,
       icon: item.delivery_icon ? mediaUrl(item.delivery_icon) : "",
+      in_town: Boolean(item.in_town),
+      out_of_town: Boolean(item.out_of_town),
+      is_postage: Boolean(item.is_postage),
     })),
     product_status: String(raw.product_status || ""),
   }

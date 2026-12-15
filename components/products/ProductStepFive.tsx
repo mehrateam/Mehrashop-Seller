@@ -9,6 +9,7 @@ import { ProductWizard } from "@/components/products/ProductWizard"
 import { Button } from "@/components/ui/button"
 import {
   fetchStepFive,
+  postageMethodIds,
   publishText,
   saveStepFive,
   type DeliveryMethod,
@@ -26,6 +27,7 @@ export function ProductStepFive({ productId }: { productId: number }) {
   const [loadError, setLoadError] = useState("")
   const [error, setError] = useState("")
   const [saving, setSaving] = useState(false)
+  const [onlyInTown, setOnlyInTown] = useState(false)
   const [country, setCountry] = useState(true)
   const [provinces, setProvinces] = useState<Province[]>([])
   const [provinceIds, setProvinceIds] = useState<number[]>([])
@@ -39,7 +41,10 @@ export function ProductStepFive({ productId }: { productId: number }) {
   const [methods, setMethods] = useState<DeliveryMethod[]>([])
   const [methodIds, setMethodIds] = useState<number[]>([])
   const cities = provinces.filter((item) => provinceIds.includes(item.id)).flatMap((item) => item.city.map((city) => ({ ...city, province: item.name })))
-  const areaDone = country || provinceIds.length > 0
+  const lockedIds = postageMethodIds(methods)
+  const visibleMethods = onlyInTown ? methods.filter((item) => lockedIds.includes(item.id)) : methods
+  const areaDone = onlyInTown || country || provinceIds.length > 0
+  const methodsDone = onlyInTown ? lockedIds.length > 0 : methodIds.length > 0
 
   const toggle = (ids: number[], id: number, set: (value: number[]) => void) => {
     set(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])
@@ -51,10 +56,12 @@ export function ProductStepFive({ productId }: { productId: number }) {
     fetchStepFive(productId)
       .then((step) => {
         if (!alive) return
-        setCountry(step.shipping_all_over_iran)
+        const locked = postageMethodIds(step.methods)
+        setOnlyInTown(step.only_in_town)
+        setCountry(step.only_in_town ? false : step.shipping_all_over_iran)
         setProvinces(step.provinces)
-        setProvinceIds(step.shipping_provinces)
-        setCityIds(step.shipping_cities)
+        setProvinceIds(step.only_in_town ? [] : step.shipping_provinces)
+        setCityIds(step.only_in_town ? [] : step.shipping_cities)
         setReturnable(step.returnable)
         setDays(step.returnable_days)
         setItems(step.items)
@@ -62,7 +69,7 @@ export function ProductStepFive({ productId }: { productId: number }) {
         setCauses(step.causes)
         setCauseIds(step.returnable_causes)
         setMethods(step.methods)
-        setMethodIds(step.shipping_delivery)
+        setMethodIds(step.only_in_town ? locked : step.shipping_delivery)
         setLoadError("")
       })
       .catch((err: unknown) => {
@@ -102,17 +109,22 @@ export function ProductStepFive({ productId }: { productId: number }) {
           onSubmit={(event) => {
             event.preventDefault()
             if (saving) return
+            if (onlyInTown && lockedIds.length === 0) {
+              setError("روش ارسال درون‌شهری پسکرایه تعریف نشده است")
+              return
+            }
             setSaving(true)
             setError("")
             saveStepFive(productId, {
-              shipping_all_over_iran: country,
-              shipping_provinces: country ? [] : provinceIds,
-              shipping_cities: country ? [] : cityIds,
+              only_in_town: onlyInTown,
+              shipping_all_over_iran: onlyInTown ? false : country,
+              shipping_provinces: onlyInTown || country ? [] : provinceIds,
+              shipping_cities: onlyInTown || country ? [] : cityIds,
               returnable,
               returnable_days: returnable ? days : 0,
               returnable_items: returnable ? itemIds : [],
               returnable_causes: returnable ? causeIds : [],
-              shipping_delivery: methodIds,
+              shipping_delivery: onlyInTown ? lockedIds : methodIds,
             })
               .then((step) => router.push(`/products?notice=${encodeURIComponent(publishText(step.product_status))}`))
               .catch((err: unknown) => {
@@ -125,81 +137,118 @@ export function ProductStepFive({ productId }: { productId: number }) {
             <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
               <div className="mb-4 flex items-center gap-3">
                 <span className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                  <MapPinIcon className="size-5" weight="duotone" />
+                  <TruckIcon className="size-5" weight="duotone" />
                 </span>
                 <div>
-                  <h2 className="text-sm font-semibold">مناطق ارسالی</h2>
-                  <p className="text-xs text-muted-foreground">کل کشور یا فقط چند استان و شهر</p>
+                  <h2 className="text-sm font-semibold">شرایط ارسال</h2>
+                  <p className="text-xs text-muted-foreground">محدودیت درون‌شهری برای کالاهای فاسدشدنی</p>
                 </div>
               </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {(
-                  [
-                    [true, "کل کشور"],
-                    [false, "برخی مناطق"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button key={label} type="button" className={cn("h-11 rounded-2xl border text-sm", country === value ? "border-primary bg-primary/10 font-medium" : "bg-background")} onClick={() => setCountry(value)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {country ? null : (
-                <div className="mt-4 grid gap-3">
-                  <select
-                    className={control}
-                    value=""
-                    onChange={(event) => {
-                      const id = Number(event.target.value)
-                      if (id) setProvinceIds((current) => (current.includes(id) ? current : [...current, id]))
-                    }}
-                  >
-                    <option value="">افزودن استان</option>
-                    {provinces.filter((item) => !provinceIds.includes(item.id)).map((item) => (
-                      <option key={item.id} value={item.id}>{item.name}</option>
-                    ))}
-                  </select>
-                  <div className="flex flex-wrap gap-2">
-                    {provinces.filter((item) => provinceIds.includes(item.id)).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="rounded-full bg-muted px-3 py-1 text-sm"
-                        onClick={() => {
-                          const next = provinceIds.filter((id) => id !== item.id)
-                          const allowed = new Set(provinces.filter((province) => next.includes(province.id)).flatMap((province) => province.city.map((city) => city.id)))
-                          setProvinceIds(next)
-                          setCityIds((current) => current.filter((id) => allowed.has(id)))
-                        }}
-                      >
-                        {item.name} ×
-                      </button>
-                    ))}
-                  </div>
-                  <select
-                    className={control}
-                    value=""
-                    disabled={!cities.length}
-                    onChange={(event) => {
-                      const id = Number(event.target.value)
-                      if (id) setCityIds((current) => (current.includes(id) ? current : [...current, id]))
-                    }}
-                  >
-                    <option value="">افزودن شهر</option>
-                    {cities.filter((item) => !cityIds.includes(item.id)).map((item) => (
-                      <option key={item.id} value={item.id}>{item.province} / {item.name}</option>
-                    ))}
-                  </select>
-                  <div className="flex flex-wrap gap-2">
-                    {cities.filter((item) => cityIds.includes(item.id)).map((item) => (
-                      <button key={item.id} type="button" className="rounded-full bg-muted px-3 py-1 text-sm" onClick={() => setCityIds((current) => current.filter((id) => id !== item.id))}>
-                        {item.name} ×
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <label className={cn("flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5", onlyInTown ? "border-primary bg-primary/10" : "bg-background")}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5 size-5 accent-primary"
+                  checked={onlyInTown}
+                  onChange={(event) => {
+                    const on = event.target.checked
+                    setOnlyInTown(on)
+                    if (on) {
+                      setCountry(false)
+                      setProvinceIds([])
+                      setCityIds([])
+                      setMethodIds(postageMethodIds(methods))
+                    }
+                  }}
+                />
+                <span>
+                  <span className="block text-sm font-semibold">این کالا فقط ارسال درون‌شهری دارد</span>
+                  <span className="mt-1 block text-xs leading-6 text-muted-foreground">
+                    فقط به شهر فروشگاه و فقط با پسکرایه ارسال می‌شود.
+                  </span>
+                </span>
+              </label>
             </section>
+
+            {onlyInTown ? null : (
+              <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <span className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <MapPinIcon className="size-5" weight="duotone" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-semibold">مناطق ارسالی</h2>
+                    <p className="text-xs text-muted-foreground">کل کشور یا فقط چند استان و شهر</p>
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(
+                    [
+                      [true, "کل کشور"],
+                      [false, "برخی مناطق"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button key={label} type="button" className={cn("h-11 rounded-2xl border text-sm", country === value ? "border-primary bg-primary/10 font-medium" : "bg-background")} onClick={() => setCountry(value)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {country ? null : (
+                  <div className="mt-4 grid gap-3">
+                    <select
+                      className={control}
+                      value=""
+                      onChange={(event) => {
+                        const id = Number(event.target.value)
+                        if (id) setProvinceIds((current) => (current.includes(id) ? current : [...current, id]))
+                      }}
+                    >
+                      <option value="">افزودن استان</option>
+                      {provinces.filter((item) => !provinceIds.includes(item.id)).map((item) => (
+                        <option key={item.id} value={item.id}>{item.name}</option>
+                      ))}
+                    </select>
+                    <div className="flex flex-wrap gap-2">
+                      {provinces.filter((item) => provinceIds.includes(item.id)).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="rounded-full bg-muted px-3 py-1 text-sm"
+                          onClick={() => {
+                            const next = provinceIds.filter((id) => id !== item.id)
+                            const allowed = new Set(provinces.filter((province) => next.includes(province.id)).flatMap((province) => province.city.map((city) => city.id)))
+                            setProvinceIds(next)
+                            setCityIds((current) => current.filter((id) => allowed.has(id)))
+                          }}
+                        >
+                          {item.name} ×
+                        </button>
+                      ))}
+                    </div>
+                    <select
+                      className={control}
+                      value=""
+                      disabled={!cities.length}
+                      onChange={(event) => {
+                        const id = Number(event.target.value)
+                        if (id) setCityIds((current) => (current.includes(id) ? current : [...current, id]))
+                      }}
+                    >
+                      <option value="">افزودن شهر</option>
+                      {cities.filter((item) => !cityIds.includes(item.id)).map((item) => (
+                        <option key={item.id} value={item.id}>{item.province} / {item.name}</option>
+                      ))}
+                    </select>
+                    <div className="flex flex-wrap gap-2">
+                      {cities.filter((item) => cityIds.includes(item.id)).map((item) => (
+                        <button key={item.id} type="button" className="rounded-full bg-muted px-3 py-1 text-sm" onClick={() => setCityIds((current) => current.filter((id) => id !== item.id))}>
+                          {item.name} ×
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
 
             <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
               <div className="mb-4 flex items-center gap-3">
@@ -254,20 +303,40 @@ export function ProductStepFive({ productId }: { productId: number }) {
                 </span>
                 <div>
                   <h2 className="text-sm font-semibold">شیوه‌های ارسال</h2>
-                  <p className="text-xs text-muted-foreground">هر روشی که برای این کالا فعال است</p>
+                  <p className="text-xs text-muted-foreground">
+                    {onlyInTown ? "فقط ارسال درون‌شهری پسکرایه فعال است" : "هر روشی که برای این کالا فعال است"}
+                  </p>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {methods.map((item) => {
-                  const on = methodIds.includes(item.id)
-                  return (
-                    <button key={item.id} type="button" className={cn("inline-flex items-center gap-2 rounded-full border px-3 py-2 text-sm", on ? "border-primary bg-primary/10" : "bg-background")} onClick={() => toggle(methodIds, item.id, setMethodIds)}>
-                      {item.icon ? <Image src={item.icon} alt="" width={20} height={20} unoptimized className="size-5 object-contain" /> : null}
-                      {item.name}
-                    </button>
-                  )
-                })}
-              </div>
+              {onlyInTown && lockedIds.length === 0 ? (
+                <p className="rounded-2xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                  روش «درون‌شهری پسکرایه» هنوز در پنل ادمین تعریف نشده است.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {visibleMethods.map((item) => {
+                    const on = methodIds.includes(item.id)
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={onlyInTown}
+                        className={cn(
+                          "inline-flex items-center gap-2 rounded-full border px-3 py-2 text-sm",
+                          on ? "border-primary bg-primary/10" : "bg-background",
+                          onlyInTown && "cursor-default opacity-90",
+                        )}
+                        onClick={() => {
+                          if (!onlyInTown) toggle(methodIds, item.id, setMethodIds)
+                        }}
+                      >
+                        {item.icon ? <Image src={item.icon} alt="" width={20} height={20} unoptimized className="size-5 object-contain" /> : null}
+                        {item.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </section>
           </div>
 
@@ -278,9 +347,9 @@ export function ProductStepFive({ productId }: { productId: number }) {
               <div className="mt-4 grid gap-3">
                 {(
                   [
-                    ["محدوده", country ? "کل کشور" : provinceIds.length ? `${provinceIds.length.toLocaleString("fa-IR")} استان` : "انتخاب نشده", areaDone, MapPinIcon],
+                    ["محدوده", onlyInTown ? "فقط درون‌شهری" : country ? "کل کشور" : provinceIds.length ? `${provinceIds.length.toLocaleString("fa-IR")} استان` : "انتخاب نشده", areaDone, MapPinIcon],
                     ["مرجوعی", returnable ? (days ? `${days.toLocaleString("fa-IR")} روز` : "فعال") : "ندارد", returnable, ArrowUUpLeftIcon],
-                    ["ارسال", methodIds.length ? methodIds.length.toLocaleString("fa-IR") : "انتخاب نشده", methodIds.length > 0, TruckIcon],
+                    ["ارسال", onlyInTown ? "پسکرایه درون‌شهری" : methodIds.length ? methodIds.length.toLocaleString("fa-IR") : "انتخاب نشده", methodsDone, TruckIcon],
                   ] as const
                 ).map(([title, value, done, Icon]) => (
                   <div key={title} className={cn("flex items-center gap-3 rounded-2xl border p-3.5", done ? "border-primary bg-primary/10" : "bg-background")}>
