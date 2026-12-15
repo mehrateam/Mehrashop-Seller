@@ -115,10 +115,7 @@ export function ProductAiSeed() {
   }, [categoryOpen])
 
   useEffect(() => {
-    if (!busy) {
-      setWaitTick(0)
-      return
-    }
+    if (!busy) return
     document.body.style.overflow = "hidden"
     const timer = setInterval(() => setWaitTick((value) => value + 1), 2400)
     return () => {
@@ -303,6 +300,7 @@ export function ProductAiSeed() {
               onClick={() => {
                 if (!valid || busy) return
                 setBusy(true)
+                setWaitTick(0)
                 setError("")
                 requestAiFill(seed)
                   .then((result) => {
