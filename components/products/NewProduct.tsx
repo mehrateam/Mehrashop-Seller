@@ -4,12 +4,15 @@ import { useEffect, useState } from "react"
 import Image from "next/image"
 import { useRouter, useSearchParams } from "next/navigation"
 import { LightbulbIcon, MagnifyingGlassIcon, PackageIcon, PlusIcon } from "@phosphor-icons/react"
+import { ProductAiChoiceModal } from "@/components/products/ProductAiChoiceModal"
+import { ProductAiSeed } from "@/components/products/ProductAiSeed"
 import { ProductStepOne } from "@/components/products/ProductStepOne"
 import { ProductStepTwo } from "@/components/products/ProductStepTwo"
 import { ProductStepThree } from "@/components/products/ProductStepThree"
 import { ProductStepFour } from "@/components/products/ProductStepFour"
 import { ProductStepFive } from "@/components/products/ProductStepFive"
 import { Button } from "@/components/ui/button"
+import { clearAiDraft, fetchAiFillStatus } from "@/lib/ai-fill"
 import {
   chooseProduct,
   fetchDraftLimit,
@@ -28,8 +31,10 @@ export function NewProduct() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [picking, setPicking] = useState(0)
+  const [creating, setCreating] = useState(false)
+  const [choiceOpen, setChoiceOpen] = useState(false)
   const step = params.get("step")
-  const onForm = step === "1" || step === "2" || step === "3" || step === "4" || step === "5"
+  const onForm = step === "ai" || step === "1" || step === "2" || step === "3" || step === "4" || step === "5"
   const q = query.trim()
   const found = q ? products : null
 
@@ -75,6 +80,7 @@ export function NewProduct() {
   }, [onForm, q])
 
   const id = Number.isFinite(productId) ? productId : 0
+  if (step === "ai") return <ProductAiSeed />
   if (step === "1") return <ProductStepOne productId={id} />
   if (step === "2") return <ProductStepTwo productId={id} />
   if (step === "3") return <ProductStepThree productId={id} />
@@ -181,17 +187,44 @@ export function NewProduct() {
             type="button"
             variant="outline"
             size="lg"
-            disabled={Boolean(blocked)}
+            disabled={Boolean(blocked) || creating}
             className="h-10 rounded-xl border-[#80AD01] bg-background px-5 text-[#80AD01] hover:bg-[#80AD01]/10 disabled:border-muted-foreground/40 disabled:text-muted-foreground"
             onClick={() => {
-              if (!blocked) router.push("/products/new?step=1")
+              if (blocked || creating) return
+              setCreating(true)
+              clearAiDraft()
+              fetchAiFillStatus()
+                .then((enabled) => {
+                  if (enabled) {
+                    setChoiceOpen(true)
+                    return
+                  }
+                  router.push("/products/new?step=1")
+                })
+                .catch(() => {
+                  router.push("/products/new?step=1")
+                })
+                .finally(() => setCreating(false))
             }}
           >
             <PlusIcon data-icon="inline-start" />
-            اضافه کردن محصول
+            {creating ? "..." : "اضافه کردن محصول"}
           </Button>
         </div>
       </section>
+
+      <ProductAiChoiceModal
+        open={choiceOpen}
+        onClose={() => setChoiceOpen(false)}
+        onAi={() => {
+          setChoiceOpen(false)
+          router.push("/products/new?step=ai")
+        }}
+        onManual={() => {
+          setChoiceOpen(false)
+          router.push("/products/new?step=1")
+        }}
+      />
     </div>
   )
 }

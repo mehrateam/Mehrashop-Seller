@@ -16,6 +16,7 @@ import {
 } from "@phosphor-icons/react"
 import { ProductWizard } from "@/components/products/ProductWizard"
 import { Button } from "@/components/ui/button"
+import { readAiDraft, writeAiDraft } from "@/lib/ai-fill"
 import { fetchDraftLimit } from "@/lib/products"
 import { cn } from "@/lib/utils"
 import {
@@ -110,6 +111,17 @@ export function ProductStepOne({ productId }: { productId: number }) {
         } else {
           setOpenDraft(false)
           setFieldsLocked(false)
+          const ai = readAiDraft()
+          if (ai && !ai.appliedStep1) {
+            const result = ai.result
+            const ids = categoryPath(categories, ai.seed.category_id).map((node) => node.id)
+            setFaName(result?.fa_name || ai.seed.fa_name || "")
+            setEnName(result?.en_name || "")
+            setMetaTitle(result?.meta_title || "")
+            setMetaDescription(result?.meta_description || ai.seed.short_description || "")
+            setLevels(ids)
+            writeAiDraft({ ...ai, appliedStep1: true })
+          }
         }
         setLoadError("")
       })
@@ -125,9 +137,18 @@ export function ProductStepOne({ productId }: { productId: number }) {
   }, [editing, productId])
 
   const type = !fieldsLocked && productType === "stock" && !stockAllowed ? "new" : productType
+  const [fromAi] = useState(() => !productId && Boolean(readAiDraft()))
 
   return (
-    <ProductWizard step={1} productId={productId} title="نوع و گروه کالا" subtitle={editing ? "ویرایش کالا" : "تعریف کالای جدید"} backHref="/products/new" backLabel="جستجو" nextLabel="اطلاعات و ویژگی‌ها">
+    <ProductWizard
+      step={1}
+      productId={productId}
+      title="نوع و گروه کالا"
+      subtitle={editing ? "ویرایش کالا" : "تعریف کالای جدید"}
+      backHref={fromAi ? "/products/new?step=ai" : "/products/new"}
+      backLabel={fromAi ? "اطلاعات اولیه" : "جستجو"}
+      nextLabel="اطلاعات و ویژگی‌ها"
+    >
 
       {blocked ? (
         <p className="rounded-2xl border border-[#DD794F]/30 bg-[#DD794F]/10 px-4 py-3 text-sm leading-7 text-[#9a4e2c]">{blocked}</p>

@@ -223,6 +223,8 @@ export type StepTwoInput = {
     selective_value?: number
     multi_text_value?: StepTwoMultiValue[]
   }>
+  ai_filled?: boolean
+  ai_guessed?: string[]
 }
 
 export function plainText(value: string) {

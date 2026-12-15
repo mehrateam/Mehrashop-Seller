@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   ArticleIcon,
+  ArrowsClockwiseIcon,
   CaretDownIcon,
   CheckCircleIcon,
   ClockIcon,
@@ -14,12 +15,21 @@ import {
   PencilSimpleIcon,
   PlusIcon,
   SketchLogoIcon,
+  SpinnerGapIcon,
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react"
 import { ProductWizard } from "@/components/products/ProductWizard"
 import { Button } from "@/components/ui/button"
 import { RichTextEditor } from "@/components/ui/rich-text-editor"
+import {
+  attributeDraftsFromAi,
+  confirmGuess,
+  guessedFromResult,
+  readAiDraft,
+  requestAiFill,
+  writeAiDraft,
+} from "@/lib/ai-fill"
 import {
   attributePayload,
   canEditDetails,
@@ -58,6 +68,12 @@ export function ProductStepTwo({ productId }: { productId: number }) {
   const [tipDraft, setTipDraft] = useState("")
   const [defectDraft, setDefectDraft] = useState("")
   const [showRequired, setShowRequired] = useState(false)
+  const [guessed, setGuessed] = useState<Record<string, true>>({})
+  const [sources, setSources] = useState<string[]>([])
+  const [sourcesOpen, setSourcesOpen] = useState(false)
+  const [aiFilled, setAiFilled] = useState(false)
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiError, setAiError] = useState("")
   const stock = productType === "stock"
   const unknownBrand = brands.find((item) => item.fa_name === "برند ناشناس")
   const brandName = brands.find((item) => item.id === brand)?.fa_name || "برند ناشناس"
@@ -103,6 +119,22 @@ export function ProductStepTwo({ productId }: { productId: number }) {
         setProductType(step.product_type === "stock" ? "stock" : "new")
         setEditable(Boolean(step.editable))
         setReview(canEditDetails(step))
+        const ai = readAiDraft()
+        if (ai?.result && !ai.appliedStep2) {
+          const result = ai.result
+          setBrand(result.brand || list.find((item) => item.fa_name === "برند ناشناس")?.id || 0)
+          setDescription(result.full_description || "")
+          setTips(result.important_tips || [])
+          setDrafts(attributeDraftsFromAi(step.available_attributes || [], result.attributes || []))
+          setGuessed(ai.guessed || {})
+          setSources(result.sources || [])
+          setAiFilled(true)
+          writeAiDraft({ ...ai, appliedStep2: true })
+        } else if (ai?.result) {
+          setGuessed(ai.guessed || {})
+          setSources(ai.result.sources || [])
+          setAiFilled(true)
+        }
         setLoadError("")
       })
       .catch((err: unknown) => {
@@ -171,8 +203,16 @@ export function ProductStepTwo({ productId }: { productId: number }) {
               product_age: stock ? age.trim() : "",
               product_defects: stock ? defects : [],
               attribute_values: attributePayload(attributes, drafts),
+              ...(aiFilled
+                ? {
+                    ai_filled: true,
+                    ai_guessed: Object.keys(guessed),
+                  }
+                : {}),
             })
               .then(() => {
+                const draft = readAiDraft()
+                if (draft) writeAiDraft({ ...draft, guessed, appliedStep2: true })
                 router.push(`/products/new?step=3&product=${productId}`)
               })
               .catch((err: unknown) => {
@@ -194,6 +234,50 @@ export function ProductStepTwo({ productId }: { productId: number }) {
               </p>
             ) : null}
 
+            {aiFilled ? (
+              <div className="flex flex-col gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-7 text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+                <p>این اطلاعات با هوش مصنوعی پر شده است؛ لطفاً بررسی کنید</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!editable || aiBusy}
+                  className="h-9 rounded-xl border-amber-300 bg-white"
+                  onClick={() => {
+                    const draft = readAiDraft()
+                    if (!draft?.seed || aiBusy) return
+                    setAiBusy(true)
+                    setAiError("")
+                    requestAiFill(draft.seed)
+                      .then((result) => {
+                        setBrand(result.brand || unknownBrand?.id || 0)
+                        setDescription(result.full_description || "")
+                        setTips(result.important_tips || [])
+                        setDrafts(attributeDraftsFromAi(attributes, result.attributes || []))
+                        const nextGuessed = guessedFromResult(result)
+                        setGuessed(nextGuessed)
+                        setSources(result.sources || [])
+                        writeAiDraft({
+                          ...draft,
+                          result,
+                          guessed: nextGuessed,
+                          appliedStep1: true,
+                          appliedStep2: true,
+                        })
+                      })
+                      .catch((err: unknown) => {
+                        setAiError(err instanceof Error ? err.message : "تولید دوباره انجام نشد")
+                      })
+                      .finally(() => setAiBusy(false))
+                  }}
+                >
+                  {aiBusy ? <SpinnerGapIcon className="size-4 animate-spin" /> : <ArrowsClockwiseIcon className="size-4" />}
+                  {aiBusy ? "در حال جست‌وجو…" : "تولید دوباره"}
+                </Button>
+              </div>
+            ) : null}
+            {aiError ? <p className="text-sm text-destructive">{aiError}</p> : null}
+
             {attributes.length ? (
               <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
                 <div className="mb-4 flex items-center gap-3">
@@ -209,12 +293,16 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                   {attributes.map((attr) => {
                     const draft = drafts[attr.id] || { text: "", selective: 0, multi: {} }
                     const groups = attr.multi_groups || []
+                    const needsCheck = Boolean(guessed[`attr:${attr.id}`])
                     return (
                       <div key={attr.id} className={cn("block", attr.data_type === "multi_text" && "sm:col-span-2")}>
-                        <p className="mb-1.5 flex items-center gap-2 text-sm font-medium">
+                        <p className="mb-1.5 flex flex-wrap items-center gap-2 text-sm font-medium">
                           {attr.fa_name}
                           {attr.data_type === "multi_text" && groups.length ? (
                             <span className="text-xs font-normal text-muted-foreground">{groups.length.toLocaleString("fa-IR")} گروه</span>
+                          ) : null}
+                          {needsCheck ? (
+                            <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">نیاز به بررسی</span>
                           ) : null}
                         </p>
                         {attr.data_type === "selective" ? (
@@ -223,9 +311,15 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                               className={cn(control, "appearance-none pe-10")}
                               value={draft.selective || ""}
                               disabled={!editable}
-                              onChange={(event) =>
+                              onChange={(event) => {
+                                confirmGuess(`attr:${attr.id}`)
+                                setGuessed((current) => {
+                                  const next = { ...current }
+                                  delete next[`attr:${attr.id}`]
+                                  return next
+                                })
                                 setDrafts((current) => ({ ...current, [attr.id]: { ...draft, selective: Number(event.target.value) } }))
-                              }
+                              }}
                             >
                               <option value="">انتخاب کنید</option>
                               {attr.selective_attributes.map((option) => (
@@ -246,12 +340,18 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                                   value={draft.multi[group.id] || ""}
                                   disabled={!editable}
                                   placeholder={group.fa_title}
-                                  onChange={(event) =>
+                                  onChange={(event) => {
+                                    confirmGuess(`attr:${attr.id}`)
+                                    setGuessed((current) => {
+                                      const next = { ...current }
+                                      delete next[`attr:${attr.id}`]
+                                      return next
+                                    })
                                     setDrafts((current) => ({
                                       ...current,
                                       [attr.id]: { ...draft, multi: { ...draft.multi, [group.id]: event.target.value } },
                                     }))
-                                  }
+                                  }}
                                 />
                               </label>
                             ))}
@@ -262,7 +362,15 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                             value={draft.text}
                             disabled={!editable}
                             placeholder={attr.text_input_placeholder || attr.fa_name}
-                            onChange={(event) => setDrafts((current) => ({ ...current, [attr.id]: { ...draft, text: event.target.value } }))}
+                            onChange={(event) => {
+                              confirmGuess(`attr:${attr.id}`)
+                              setGuessed((current) => {
+                                const next = { ...current }
+                                delete next[`attr:${attr.id}`]
+                                return next
+                              })
+                              setDrafts((current) => ({ ...current, [attr.id]: { ...draft, text: event.target.value } }))
+                            }}
                           />
                         )}
                       </div>
@@ -280,14 +388,30 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                   <SketchLogoIcon className="size-5" weight="duotone" />
                 </span>
                 <div>
-                  <h2 className="text-sm font-semibold">برند یا نام سازنده</h2>
+                  <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                    برند یا نام سازنده
+                    {guessed.brand ? <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">نیاز به بررسی</span> : null}
+                  </h2>
                   <p className="text-xs text-muted-foreground">پیش‌فرض برند ناشناس است</p>
                 </div>
               </div>
               <label className="block">
                 <span className="mb-1.5 block text-sm font-medium">برند</span>
                 <span className="relative block">
-                  <select className={cn(control, "appearance-none pe-10")} value={brand || ""} disabled={!editable} onChange={(event) => setBrand(Number(event.target.value))}>
+                  <select
+                    className={cn(control, "appearance-none pe-10")}
+                    value={brand || ""}
+                    disabled={!editable}
+                    onChange={(event) => {
+                      confirmGuess("brand")
+                      setGuessed((current) => {
+                        const next = { ...current }
+                        delete next.brand
+                        return next
+                      })
+                      setBrand(Number(event.target.value))
+                    }}
+                  >
                     {unknownBrand ? null : <option value="">برند ناشناس</option>}
                     {brands.map((item) => (
                       <option key={item.id} value={item.id}>
@@ -306,7 +430,10 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                   <ArticleIcon className="size-5" weight="duotone" />
                 </span>
                 <div>
-                  <h2 className="text-sm font-semibold">توضیحات کامل</h2>
+                  <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                    توضیحات کامل
+                    {guessed.description ? <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">نیاز به بررسی</span> : null}
+                  </h2>
                   <p className="text-xs text-muted-foreground">آنچه خریدار باید قبل از سفارش بداند</p>
                 </div>
               </div>
@@ -315,7 +442,20 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                   <span>توضیح کالا</span>
                   <span className="text-[#DD794F]">*</span>
                 </p>
-                <RichTextEditor value={description} disabled={!editable} onChange={setDescription} className={showRequired && descriptionEmpty ? "border-destructive" : ""} />
+                <RichTextEditor
+                  value={description}
+                  disabled={!editable}
+                  onChange={(value) => {
+                    confirmGuess("description")
+                    setGuessed((current) => {
+                      const next = { ...current }
+                      delete next.description
+                      return next
+                    })
+                    setDescription(value)
+                  }}
+                  className={showRequired && descriptionEmpty ? "border-destructive" : ""}
+                />
                 {showRequired && descriptionEmpty ? <p className="mt-2 text-sm text-destructive">توضیح کالا را بنویسید.</p> : null}
               </div>
             </section>
@@ -357,7 +497,10 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                   <LightbulbIcon className="size-5" weight="duotone" />
                 </span>
                 <div>
-                  <h2 className="text-sm font-semibold">نکات مهم</h2>
+                  <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                    نکات مهم
+                    {guessed.tips ? <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">نیاز به بررسی</span> : null}
+                  </h2>
                   <p className="text-xs text-muted-foreground">اختیاری، حداکثر ۱۰ نکته</p>
                 </div>
               </div>
@@ -374,6 +517,12 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                       event.preventDefault()
                       const text = tipDraft.trim()
                       if (!text || tips.length >= 10) return
+                      confirmGuess("tips")
+                      setGuessed((current) => {
+                        const next = { ...current }
+                        delete next.tips
+                        return next
+                      })
                       setTips((current) => [...current, text])
                       setTipDraft("")
                     }}
@@ -384,6 +533,12 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                     onClick={() => {
                       const text = tipDraft.trim()
                       if (!text || tips.length >= 10) return
+                      confirmGuess("tips")
+                      setGuessed((current) => {
+                        const next = { ...current }
+                        delete next.tips
+                        return next
+                      })
                       setTips((current) => [...current, text])
                       setTipDraft("")
                     }}
@@ -417,6 +572,33 @@ export function ProductStepTwo({ productId }: { productId: number }) {
                 ))}
               </ul>
             </section>
+
+            {sources.length ? (
+              <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between gap-3 text-start"
+                  onClick={() => setSourcesOpen((open) => !open)}
+                >
+                  <span>
+                    <span className="block text-sm font-semibold">منابع هوش مصنوعی</span>
+                    <span className="text-xs text-muted-foreground">{sources.length.toLocaleString("fa-IR")} لینک</span>
+                  </span>
+                  <CaretDownIcon className={cn("size-4 text-muted-foreground transition-transform", sourcesOpen && "rotate-180")} />
+                </button>
+                {sourcesOpen ? (
+                  <ul className="mt-3 flex flex-col gap-2">
+                    {sources.map((url) => (
+                      <li key={url}>
+                        <a href={url} target="_blank" rel="noopener noreferrer" className="break-all text-sm text-primary underline-offset-4 hover:underline" dir="ltr">
+                          {url}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
+            ) : null}
 
             {stock ? (
               <section id="field-age" className={cn("rounded-2xl border bg-card p-4 shadow-sm sm:p-5", showRequired && ageEmpty && "border-destructive")}>
